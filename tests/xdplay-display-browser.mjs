@@ -46,7 +46,7 @@ const cases=[['desktop-v2','v2',{width:1440,height:1000}],['mobile-v2','v2',{wid
 try{
  for(const [name,mode,viewport] of cases){
   const expiresDuringRound=name==='expiry-v2',isV2=['v2','win','symbol'].includes(mode),symbol=mode==='symbol'?'<b>TC</b>':'Rp';
-  const server=await fixture(mode),page=await browser.newPage({viewport,reducedMotion:'reduce'});
+  const server=await fixture(mode),page=await browser.newPage({viewport,reducedMotion:expiresDuringRound?'no-preference':'reduce'});
   page.setDefaultTimeout(90000);const errors=[],nativeRequests=[];page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith(cfg.endpoint))nativeRequests.push(request.postDataJSON());});
   if(expiresDuringRound)await page.addInitScript(()=>{const original=Date.now;window.__xdplayQaClockAdvance=0;Date.now=()=>original()+window.__xdplayQaClockAdvance;});
@@ -76,7 +76,7 @@ try{
      await page.locator(cfg.spin).click();const response=await received;
      assert.equal(response.status(),200,await response.text());
      if(expiresDuringRound){
-      await page.waitForFunction(()=>window.SkygateAgency?.state.history.length===1&&window.SlotGameTest?.getState().busy===true);
+      await page.waitForFunction(()=>window.SkygateAgency?.state.history.length===1&&window.SlotGameTest?.getState().busy===true,null,{timeout:20000});
       await page.evaluate(()=>{window.__xdplayQaClockAdvance=4e12;});
       await page.waitForFunction(()=>window.SlotGameTest?.getState().busy===false);
       assert.equal(await page.locator('#spin').isDisabled(),true);assert.equal(await page.locator('#auto').isDisabled(),true);
@@ -122,7 +122,12 @@ try{
      settled_rounds:1,source:'actual native HTTP + SQLite + engine; synthetic wallet fixture',outcome_source:proof.outcome_source||'actual native engine outcome'});
    }
    await capture(page,name);
-  }catch(error){await capture(page,name+'-failure');throw Error(cfg.game+' '+name+': '+error.message+'\n'+server.logs());}
+  }catch(error){
+   const diagnostic=await page.evaluate(()=>({busy:window.SlotGameTest?.getState().busy,history_length:window.SkygateAgency?.state.history.length,
+    clock_advance:window.__xdplayQaClockAdvance,display_blocked:Boolean(window.XDPlayDisplayBlocked),status:document.querySelector('#status')?.textContent})).catch(()=>({}));
+   console.log('XDPLAY_FAILURE '+JSON.stringify({scenario:name,diagnostic,page_errors:errors}));
+   await capture(page,name+'-failure');throw Error(cfg.game+' '+name+': '+error.message+'\n'+server.logs(),{cause:error});
+  }
   finally{await page.close();await stop(server.child);}
  }
  const hash=async path=>createHash('sha256').update(await readFile(new URL('../'+path,import.meta.url))).digest('hex');
