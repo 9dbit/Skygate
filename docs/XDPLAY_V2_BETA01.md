@@ -25,3 +25,5 @@ The source was reconstructed from its pinned baseline after a transient workspac
 Original PNG screenshots remain in the CI artifact. Compact JPEG previews from the same native browser are emitted in chunked logs so reviewers can inspect actual captures when the transient executor is unavailable.
 
 The expiry browser case advances only the browser clock after a real native settlement has been accepted while its animation is still active. It asserts that animation cleanup completes, Spin and Auto remain disabled, no unhandled page error occurs, and a subsequent API attempt is blocked before network. The fixture server clock and already recorded ledger amounts are unchanged.
+
+The unavailable ante label uses a dedicated V2-only line and hides the redundant OFF sublabel. Browser text-bound checks ensure that the exact message fits its desktop/mobile button; available options and legacy layout retain their existing presentation.

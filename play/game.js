@@ -271,6 +271,7 @@ function startSkygate() {
     E('buyBaseBet').textContent=credit(base);E('buyPrice').textContent=credit(base*100);E('confirmBuyPrice').textContent=credit(base*100);
     E('buyBundleInfo').textContent=cfg.bonus_start_spins+' FREE SPINS · 100× BASE BET · KREDIT VIRTUAL';E('antePrice').textContent=optionCredit(Settings.total(state.level,state.coin,true));E('anteState').textContent=state.ante?'ON':'OFF';
     E('anteFeature').setAttribute('aria-label','Bonus Booster '+(state.ante?'aktif':'nonaktif')+'. Biaya spin +25% menjadi '+optionCredit(Settings.total(state.level,state.coin,true))+'. BUY SPIN tidak tersedia saat aktif.');E('anteFeature').setAttribute('aria-pressed',String(state.ante));E('anteFeature').classList.toggle('selected',state.ante);
+    E('anteFeature').classList.toggle('xdplay-unavailable',!state.ante&&Boolean(window.XDPlayDisplay)&&E('antePrice').textContent==='Tidak tersedia');
     E('buyFeature').disabled=locked()||state.ante;E('anteFeature').disabled=locked()||(!state.ante&&Boolean(window.XDPlayDisplay)&&optionCredit(Settings.total(state.level,state.coin,true))==='Tidak tersedia');E('betMenu').disabled=locked();
     E('confirmBuy').disabled=locked()||state.ante||state.credits<base*100;
     E('buyMessage').textContent=state.ante?'BUY SPIN tidak tersedia ketika Bonus Booster aktif.':state.credits<base*100?'Kredit tidak cukup untuk pembelian ini.':'';

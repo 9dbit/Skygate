@@ -68,6 +68,13 @@ try{
     else{assert.doesNotMatch(balance,/Rp/);assert.equal(await page.evaluate(()=>Boolean(window.XDPlayDisplay)),false);}
     if(isV2&&cfg.game==='skygate-5000'){
      assert.equal(await page.locator('#anteFeature').isDisabled(),true);
+     const anteBounds=await page.evaluate(()=>{
+      const value=document.querySelector('#antePrice'),button=document.querySelector('#anteFeature'),range=document.createRange();
+      range.selectNodeContents(value);const text=range.getBoundingClientRect(),box=button.getBoundingClientRect();
+      return {text:{left:text.left,right:text.right,top:text.top,bottom:text.bottom},box:{left:box.left,right:box.right,top:box.top,bottom:box.bottom}};
+     });
+     assert.ok(anteBounds.text.left>=anteBounds.box.left+1&&anteBounds.text.right<=anteBounds.box.right-1&&
+      anteBounds.text.top>=anteBounds.box.top&&anteBounds.text.bottom<=anteBounds.box.bottom,'Unavailable ante text must fit its button: '+JSON.stringify(anteBounds));
      await page.evaluate(()=>document.querySelector('#anteFeature').click());
      assert.equal(await page.locator(cfg.stake).innerText(),symbol+' '+cfg.displayStake);
     }
