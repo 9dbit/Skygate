@@ -11,7 +11,7 @@ import {DurableWrites} from './durable-writes.mjs';
 import math from './studio/math/engine.js';
 import studioMath from './studio/math/studio_math.js';
 import settings from './play/settings-model.js';
-import {createGameDisplay} from './play/xdplay-sdk/game-display.mjs';
+import {createGameDisplay,createOperatorGameDisplay} from './play/xdplay-sdk/game-display.mjs';
 
 export class NativeError extends Error{constructor(status,message){super(message);this.status=status;}}
 const fail=(status,message)=>{throw new NativeError(status,message);};
@@ -19,8 +19,8 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 const COOKIE='skygate_agency';
 export function displayFields(session,clock=Date.now){
  if(!session||typeof session!=='object'||Array.isArray(session))fail(409,'INVALID_XDPLAY_DISPLAY_SESSION');
- if(!['currency_display','xdplay_player_id','player_fingerprint','v2_synthetic_only'].some(key=>Object.hasOwn(session,key)))return {};
- try{return {xdplay_display_session:createGameDisplay(session,{gameId:'skygate-5000',clock}).snapshot};}
+ if(!['currency_display','xdplay_player_id','player_fingerprint','v2_synthetic_only','v2_session_kind'].some(key=>Object.hasOwn(session,key)))return {};
+ try{return {xdplay_display_session:(Object.hasOwn(session,'v2_session_kind')?createOperatorGameDisplay:createGameDisplay)(session,{gameId:'skygate-5000',clock}).snapshot};}
  catch{fail(409,'INVALID_XDPLAY_DISPLAY_SESSION');}
 }
 const PROCESS_BOOT_ID=randomUUID(),PROCESS_STARTED=performance.now();
@@ -173,10 +173,10 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
    }
    if(req.method==='POST'&&path==='/api/agency/launch'){
     const result=await launch(data?.token);const secure=req.headers['x-forwarded-proto']==='https'||req.socket.encrypted;
-    send(200,{ok:true,mode:identity.environment,...context(result.session)},{'Set-Cookie':`${COOKIE}=${result.cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure?'; Secure':''}`});return true;
+    send(200,{ok:true,mode:identity.environment,session_id:result.session.session_id,...context(result.session)},{'Set-Cookie':`${COOKIE}=${result.cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure?'; Secure':''}`});return true;
    }
    const raw=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
-   const result=await forSession(raw,async(s,actor)=>{if(req.method==='GET'&&path==='/api/agency/context')return context(s);if(req.method==='GET'&&path==='/api/agency/state')return snapshot(s,actor);if(req.method==='POST'&&path==='/api/agency/spin')return spin(s,actor,data);fail(404,'Endpoint tidak tersedia');});send(200,result);
+   const result=await forSession(raw,async(s,actor)=>{if(s.v2_session_kind==='operator-sandbox'&&req.headers['x-xdplay-session']!==s.session_id)fail(409,'XDPLAY_SESSION_MISMATCH');if(req.method==='GET'&&path==='/api/agency/context')return context(s);if(req.method==='GET'&&path==='/api/agency/state')return snapshot(s,actor);if(req.method==='POST'&&path==='/api/agency/spin')return spin(s,actor,data);fail(404,'Endpoint tidak tersedia');});send(200,result);
   }catch(e){send(e instanceof NativeError?e.status:500,{error:e instanceof NativeError?e.message:'Native wallet error; retry the same request'});}
   return true;
  }

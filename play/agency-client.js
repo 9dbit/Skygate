@@ -1,7 +1,11 @@
 'use strict';
+const skygateSessionKey='xdplay:skygate-5000:session-id',skygateParams=new URLSearchParams(location.hash.slice(1)),skygateLaunch=skygateParams.get('softtech_launch');
+let skygateSessionId=sessionStorage.getItem(skygateSessionKey)||'';
+sessionStorage.removeItem('skygate-agency-launch');
+if(skygateLaunch){skygateSessionId='';sessionStorage.removeItem(skygateSessionKey);skygateParams.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(skygateParams.size?'#'+skygateParams:''));sessionStorage.removeItem('skygate-agency-pending');}
 window.SkygateAgencyReady=(async()=>{
  const mode=await fetch('/api/agency/mode',{cache:'no-store',signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)throw Error('Game mode unavailable');return r.json();});
- if(!mode.agency)return null;
+ if(!mode.agency){if(skygateLaunch||skygateSessionId)throw Error('OPERATOR_MODE_REQUIRED');return null;}
  window.SoftTechNavigation.enable();
  const key='skygate-agency-pending',launchKey='skygate-agency-launch';
  let display=null,bindDisplay=null;
@@ -15,14 +19,13 @@ window.SkygateAgencyReady=(async()=>{
  async function request(path,payload){
   if(window.XDPlayDisplayBlocked)throw Error('DISPLAY_SESSION_BLOCKED');
   try{display?.render('0');}catch(error){blockDisplay(error);}
-  const r=await fetch('/api/agency/'+path,{method:payload?'POST':'GET',signal:AbortSignal.timeout(15000),credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Skygate-Client':'agency-ui'},...(payload?{body:JSON.stringify(payload)}:{})});
+  const r=await fetch('/api/agency/'+path,{method:payload?'POST':'GET',signal:AbortSignal.timeout(15000),credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Skygate-Client':'agency-ui',...(path!=='launch'&&skygateSessionId?{'X-XDPLAY-Session':skygateSessionId}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
   const d=await r.json();if(!r.ok){const e=Error(d.error||'Wallet unavailable');e.status=r.status;throw e;}return d;
  }
- const params=new URLSearchParams(location.hash.slice(1)),token=params.get('softtech_launch');
- if(token){sessionStorage.setItem(launchKey,token);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));sessionStorage.removeItem(key);}
- if(sessionStorage.getItem(launchKey)){
-  try{await request('launch',{token:sessionStorage.getItem(launchKey)});sessionStorage.removeItem(launchKey);}
-  catch(e){if(e.status<500&&![408,429].includes(e.status))sessionStorage.removeItem(launchKey);throw e;}
+ if(skygateLaunch){
+  const launched=await request('launch',{token:skygateLaunch});
+  if(typeof launched.session_id!=='string'||!launched.session_id)throw Error('Invalid launch session');
+  skygateSessionId=launched.session_id;sessionStorage.setItem(skygateSessionKey,skygateSessionId);
  }
  const context=await request('context');await bindEnvelope(context);window.SoftTechNavigation.update(context);
  await window.SkygateReleaseReady;
