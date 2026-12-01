@@ -23,3 +23,5 @@ Proof JSON records actual CI HEAD, source dirtiness before/after generation, all
 The source was reconstructed from its pinned baseline after a transient workspace replacement; no byte-identity claim to the lost temporary manifest is made. There is no public game deployment, production qualification, real-wallet test or commercial-invoice eligibility in this work.
 
 Original PNG screenshots remain in the CI artifact. Compact JPEG previews from the same native browser are emitted in chunked logs so reviewers can inspect actual captures when the transient executor is unavailable.
+
+The expiry browser case advances only the browser clock after a real native settlement has been accepted while its animation is still active. It asserts that animation cleanup completes, Spin and Auto remain disabled, no unhandled page error occurs, and a subsequent API attempt is blocked before network. The fixture server clock and already recorded ledger amounts are unchanged.

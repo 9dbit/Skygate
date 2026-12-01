@@ -211,7 +211,7 @@ function startSkygate() {
       if(agency){
         const award=Number(accepted?.payout??state.last.payout);state.roundWin=award;
         if(!replay){state.credits=Number(accepted.state.balance);state.paid+=award;if(award>0)state.hits++;syncAgencyHistory();}
-        status(`${replay?'REPLAY':'ROUND SELESAI'} · payout wallet ${credit(window.XDPlayDisplay?(accepted?.payout??state.last.payout):award)} · pembulatan ${agency.state.coin_scale} desimal`,replay?'Replay selesai · saldo tetap':`Wallet Playground: ${window.XDPlayDisplay?window.XDPlayDisplay.format(agency.state.balance_minor):credit(state.credits)}`);
+        if(displayReady())status(`${replay?'REPLAY':'ROUND SELESAI'} · payout wallet ${credit(window.XDPlayDisplay?(accepted?.payout??state.last.payout):award)} · pembulatan ${agency.state.coin_scale} desimal`,replay?'Replay selesai · saldo tetap':`Wallet Playground: ${window.XDPlayDisplay?window.XDPlayDisplay.format(agency.state.balance_minor):credit(state.credits)}`);
       }
       reels.cancel();state.busy=false;refresh();
       if(window.SkygatePreview)window.parent.postMessage({type:'skygate-preview-round'},location.origin);

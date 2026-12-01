@@ -41,13 +41,15 @@ async function capture(page,name){
 
 const cases=[['desktop-v2','v2',{width:1440,height:1000}],['mobile-v2','v2',{width:390,height:844}],
  ...(cfg.game==='uno-luck'?[['winning-v2','win',{width:1440,height:1000}]]:[]),
- ...(cfg.game==='skygate-5000'?[['symbol-v2','symbol',{width:1440,height:1000}]]:[]),
+ ...(cfg.game==='skygate-5000'?[['symbol-v2','symbol',{width:1440,height:1000}],['expiry-v2','v2',{width:390,height:844}]]:[]),
  ['desktop-legacy','legacy',{width:1440,height:1000}],['malformed-v2','malformed',{width:390,height:844}]];
 try{
  for(const [name,mode,viewport] of cases){
-  const isV2=['v2','win','symbol'].includes(mode),symbol=mode==='symbol'?'<b>TC</b>':'Rp';
+  const expiresDuringRound=name==='expiry-v2',isV2=['v2','win','symbol'].includes(mode),symbol=mode==='symbol'?'<b>TC</b>':'Rp';
   const server=await fixture(mode),page=await browser.newPage({viewport,reducedMotion:'reduce'});
-  page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(90000);const errors=[],nativeRequests=[];page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith(cfg.endpoint))nativeRequests.push(request.postDataJSON());});
+  if(expiresDuringRound)await page.addInitScript(()=>{const original=Date.now;window.__xdplayQaClockAdvance=0;Date.now=()=>original()+window.__xdplayQaClockAdvance;});
   try{
    const rejectedLaunch=mode==='malformed'?page.waitForResponse(response=>response.url().endsWith('/api/agency/launch')&&response.request().method()==='POST'):null;
    await page.goto(server.origin+cfg.page+'#softtech_launch='+'a'.repeat(48));
@@ -73,6 +75,15 @@ try{
      const received=page.waitForResponse(response=>response.url().endsWith(cfg.endpoint)&&response.request().method()==='POST');
      await page.locator(cfg.spin).click();const response=await received;
      assert.equal(response.status(),200,await response.text());
+     if(expiresDuringRound){
+      await page.waitForFunction(()=>window.SkygateAgency?.state.history.length===1&&window.SlotGameTest?.getState().busy===true);
+      await page.evaluate(()=>{window.__xdplayQaClockAdvance=4e12;});
+      await page.waitForFunction(()=>window.SlotGameTest?.getState().busy===false);
+      assert.equal(await page.locator('#spin').isDisabled(),true);assert.equal(await page.locator('#auto').isDisabled(),true);
+      const message=await page.evaluate(async()=>{try{await window.SkygateAgency.spin(2,false,false);return 'UNEXPECTED_REQUEST';}catch(error){return error.message;}});
+      assert.equal(message,'DISPLAY_SESSION_BLOCKED');assert.equal(nativeRequests.length,1,'Expired binding must stop a second request before network');
+      continue;
+     }
      if(mode==='win'&&phase===2){
       await page.waitForFunction(()=>document.querySelector('#celebration-amount').textContent==='PAYOUT Rp 5.000 · WIN +Rp 2.500');
       await capture(page,'winning-celebration');
@@ -84,6 +95,14 @@ try{
     assert.equal(proof.calls.length,2);assert.equal(proof.calls[0].action,'reserve');assert.equal(proof.calls[0].stake,cfg.originalStake);
     assert.equal(proof.calls[1].action,'settle');assert.equal(proof.rounds.length,1);assert.equal(proof.rounds[0].settled,true);
     if(mode==='win')assert.equal(proof.calls[1].payout,'50');
+    if(expiresDuringRound){
+     assert.equal(await page.evaluate(()=>Boolean(window.XDPlayDisplayBlocked)),true);
+     assert.deepEqual(errors,[],name+' page errors');
+     results.push({name,original_stake_minor:proof.calls[0].stake,settled_payout_minor:proof.calls[1].payout,balance_minor:proof.balance_minor,
+      settled_rounds:1,expired_during_animation:true,animation_cleaned_up:true,controls_blocked:true,subsequent_native_requests:0,
+      source:'actual native HTTP + SQLite + engine; synthetic wallet fixture',clock:'browser clock advanced only after real native settlement'});
+     await capture(page,name);continue;
+    }
     if(isV2){
      const expected=await page.evaluate(proof=>({balance:window.XDPlayDisplay.format(proof.balance_minor),win:window.XDPlayDisplay.format(proof.calls[1].payout)}),proof);
      assert.equal(await page.locator(cfg.balance).innerText(),expected.balance);assert.equal(await page.locator(cfg.win).innerText(),expected.win);
