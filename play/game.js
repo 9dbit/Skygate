@@ -33,7 +33,7 @@ function startSkygate() {
   let heldTurbo=false,holdTimer=null,suppressClick=false;
   const locked=()=>state.busy||state.auto||heldTurbo;
   const speed=()=>heldTurbo?'turbo':state.speed;
-  const displayMoney=n=>preferences.coinsView?Settings.money(n/state.coin).toLocaleString('en-US')+' COINS':credit(n);
+  const displayMoney=n=>window.XDPlayDisplay?credit(n):preferences.coinsView?Settings.money(n/state.coin).toLocaleString('en-US')+' COINS':credit(n);
   const makeEngine=seed=>published?window.SkygateStudioMath.createStudioEngine(cfg,published.jackpot,seed):MathEngine.createEngine(cfg,seed);
   let engine = makeEngine(state.seed);
   const audioSettings={muted:true,master:published?.audio.master ?? 70};
@@ -41,7 +41,13 @@ function startSkygate() {
   if(published)for(const track of published.tracks)audioTracks[track.id]=track;
   const mixer=new window.SkyAudioMixer({resolve:id=>release?.overrides?.['audio:'+id]?(window.SkygatePreview?'/studio/api/media/':'/play/media/')+release.overrides['audio:'+id].file:asset('audio/'+id+'.mp3'),track:id=>audioTracks[id],settings:()=>audioSettings,onError:()=>status('Suara belum tersedia. Ketuk ikon suara untuk mencoba lagi.')});
   let displayGrid=[];
-  const credit = n => Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const credit = n => window.XDPlayDisplay?window.XDPlayDisplay.formatMajor(n):Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const optionCredit=n=>{try{return credit(n);}catch(error){if(error.message==='INEXACT_DECIMAL_AMOUNT')return 'Tidak tersedia';throw error;}};
+  function displayReady(){
+    if(window.XDPlayDisplayBlocked){E('spin').disabled=true;E('auto').disabled=true;return false;}
+    try{window.XDPlayDisplay?.render('0');return true;}
+    catch(error){window.XDPlayDisplayBlocked=true;state.auto=false;E('spin').disabled=true;E('auto').disabled=true;status(error.message);return false;}
+  }
   const isReduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let suspended=false;
   const waiting=new Map();
@@ -76,11 +82,12 @@ function startSkygate() {
     });
   }
   function refresh() {
-    E('credits').textContent=displayMoney(state.credits);
+    if(!displayReady())return;
+    E('credits').textContent=window.XDPlayDisplay?window.XDPlayDisplay.format(agency.state.balance_minor):displayMoney(state.credits);
     E('betLabel').textContent=credit(totalBet());
     E('betText').textContent=displayMoney(totalBet());
     E('rounds').textContent=state.rounds;
-    E('win').textContent=credit(state.roundWin);
+    E('win').textContent=window.XDPlayDisplay?(state.busy?'—':window.XDPlayDisplay.format(state.last?.payout_minor??'0')):credit(state.roundWin);
     E('tumbles').textContent=state.cascade;
     E('orbTotal').textContent='×'+(state.orbTotal||1);
     E('bonusCount').textContent=state.bonusRemaining?`×${state.bonusMultiplier} / ${state.bonusRemaining} LEFT`:'READY';
@@ -90,7 +97,7 @@ function startSkygate() {
     E('turbo').setAttribute('aria-label','Kecepatan spin: '+speed());
     E('auto').classList.toggle('selected',state.auto);
     E('spin').classList.toggle('busy',state.busy || state.auto);
-    E('spin').disabled=state.busy || state.auto;
+    E('spin').disabled=Boolean(window.XDPlayDisplayBlocked)||state.busy || state.auto;
     for(const id of ['minus','plus','reset','seedApply','seedInput','replay'])E(id).disabled=state.busy || state.auto || (id==='replay'&&!state.last);
     E('export').disabled=!state.last || state.busy || state.auto;
     E('seedCurrent').textContent=state.seed.toString();
@@ -120,7 +127,8 @@ function startSkygate() {
       state.cascade++;
       render(tumble.before,tumble.removedPositions,[]);
       const winSummary=tumble.winning.map(g=>`${label[g.kind]} (${g.count})`).join(' + ');
-      status(`TUMBLE ${tumble.step} · ${winSummary} · +${credit(tumble.awardX*bet)} demo credits`,`+${credit(tumble.awardX*bet)} kredit · simbol baru jatuh`);
+      if(window.XDPlayDisplay)status(`TUMBLE ${tumble.step} · ${winSummary}`,'Kemenangan ditampilkan dari hasil settlement');
+      else status(`TUMBLE ${tumble.step} · ${winSummary} · +${credit(tumble.awardX*bet)} demo credits`,`+${credit(tumble.awardX*bet)} kredit · simbol baru jatuh`);
       state.roundWin=Math.min(cfg.round_max_win_x*bet,state.roundWin+tumble.awardX*bet);
       sound('win');refresh();
       await reels.shatter(tumble.removedPositions,motionOptions());
@@ -157,13 +165,13 @@ function startSkygate() {
         refresh();await delay(170);
       }
       state.bonusRemaining=0;
-      await featureScreen('FREE SPINS SELESAI',credit(round.winX*bet),'Total kemenangan seluruh siklus bonus.');
+      await featureScreen('FREE SPINS SELESAI',credit(window.XDPlayDisplay?state.last.payout:round.winX*bet),'Total kemenangan seluruh siklus bonus.');
     }
     state.roundWin=round.winX*bet;
     refresh();
   }
   async function runRound(replay=false,buyBonus=false) {
-    if (state.busy) return;
+    if (state.busy || !displayReady()) return;
     if(agency&&!replay&&!window.SoftTechNavigation.canStart())return;
     let cost=buyBonus?Settings.money(state.bet*100):totalBet();
     if(buyBonus && state.ante){status('Matikan Bonus Booster untuk membeli Free Spins.');return;}
@@ -176,7 +184,7 @@ function startSkygate() {
     if (replay) round=state.last.round;
     else if(agency){
       refresh();
-      try{accepted=await agency.spin(bet,state.ante,buyBonus);round=accepted.round;bet=Number(accepted.bet);cost=Number(accepted.cost);state.last={round,bet,cost,buyBonus:accepted.buy_bonus,ante:accepted.ante,payout:accepted.payout};state.rounds++;state.spent+=cost;state.credits=Number(accepted.state.balance);if(round.bonus.triggered)state.bonuses++;}
+      try{accepted=await agency.spin(bet,state.ante,buyBonus);round=accepted.round;bet=Number(accepted.bet);cost=Number(accepted.cost);state.last={round,bet,cost,buyBonus:accepted.buy_bonus,ante:accepted.ante,payout:accepted.payout,payout_minor:accepted.payout_minor};state.rounds++;state.spent+=cost;state.credits=Number(accepted.state.balance);if(round.bonus.triggered)state.bonuses++;}
       catch(error){state.busy=false;state.auto=false;status(error.message,'Wallet belum selesai · ulangi SPIN untuk memulihkan');refresh();return;}
     }
     else {
@@ -192,10 +200,10 @@ function startSkygate() {
     refresh();
     try {
       await animateRound(round,bet);
-      const creditedWin=agency?Number(accepted?.payout??state.last.payout):round.winX*bet;
+      const creditedWin=agency?(window.XDPlayDisplay?(accepted?.payout??state.last.payout):Number(accepted?.payout??state.last.payout)):round.winX*bet;
       if(round.jackpot?.hit){sound('jackpot');celebrate(round.jackpot.tier.toUpperCase()+(agency?' JACKPOT · TOTAL':' JACKPOT'),credit(agency?creditedWin:round.jackpot.awardX*bet),'jackpot');}
       else if(round.winX>=thresholds.bigX){const big=round.winX>=thresholds.superX?'SUPER WIN':round.winX>=thresholds.megaX?'MEGA WIN':'BIG WIN';sound(round.winX>=thresholds.megaX?'mega':'big');celebrate(big,credit(creditedWin),'win');}
-      status(`${replay?'REPLAY (tanpa debit)':'ROUND '+state.rounds} · ${credit(round.winX*bet)} kredit virtual · ${round.totalTumbles} tumbles${agency?' · Playground':' · seed '+state.seed}`,replay?'Replay selesai · saldo tetap':round.winX>0?`+${credit(round.winX*bet)} kredit virtual`:'Ronde selesai · coba spin lagi');
+      if(!window.XDPlayDisplay)status(`${replay?'REPLAY (tanpa debit)':'ROUND '+state.rounds} · ${credit(round.winX*bet)} kredit virtual · ${round.totalTumbles} tumbles${agency?' · Playground':' · seed '+state.seed}`,replay?'Replay selesai · saldo tetap':round.winX>0?`+${credit(round.winX*bet)} kredit virtual`:'Ronde selesai · coba spin lagi');
     } catch(e) {console.error(e);status(`Error saat render: ${String(e.message||e)}`,'Animasi terhenti · hasil tersimpan di menu');}
     finally {
       if(!replay&&!agency){const award=Settings.money(round.winX*bet);state.credits=Settings.money(state.credits+award);state.paid=Settings.money(state.paid+award);if(award>0)state.hits++;
@@ -203,14 +211,14 @@ function startSkygate() {
       if(agency){
         const award=Number(accepted?.payout??state.last.payout);state.roundWin=award;
         if(!replay){state.credits=Number(accepted.state.balance);state.paid+=award;if(award>0)state.hits++;syncAgencyHistory();}
-        status(`${replay?'REPLAY':'ROUND SELESAI'} · payout wallet ${credit(award)} · pembulatan ${agency.state.coin_scale} desimal`,replay?'Replay selesai · saldo tetap':`Wallet Playground: ${credit(state.credits)}`);
+        status(`${replay?'REPLAY':'ROUND SELESAI'} · payout wallet ${credit(window.XDPlayDisplay?(accepted?.payout??state.last.payout):award)} · pembulatan ${agency.state.coin_scale} desimal`,replay?'Replay selesai · saldo tetap':`Wallet Playground: ${window.XDPlayDisplay?window.XDPlayDisplay.format(agency.state.balance_minor):credit(state.credits)}`);
       }
       reels.cancel();state.busy=false;refresh();
       if(window.SkygatePreview)window.parent.postMessage({type:'skygate-preview-round'},location.origin);
     }
   }
   function syncAgencyHistory(){
-    state.history=agency.state.history.map((h,i)=>({round:agency.state.history.length-i,baseBet:Number(h.bet),cost:Number(h.cost),award:Number(h.payout),bonus:h.round.bonus.triggered,buy:h.buy_bonus,ante:h.ante,time:'Playground'}));
+    state.history=agency.state.history.map((h,i)=>({round:agency.state.history.length-i,baseBet:window.XDPlayDisplay?h.bet:Number(h.bet),cost:window.XDPlayDisplay?h.cost:Number(h.cost),award:window.XDPlayDisplay?h.payout:Number(h.payout),bonus:h.round.bonus.triggered,buy:h.buy_bonus,ante:h.ante,time:'Playground'}));
   }
   function resetGame(seed=state.seed) {
     if(agency){status('Saldo dikelola Playground; reset lokal dinonaktifkan');return;}
@@ -250,19 +258,20 @@ function startSkygate() {
   let paytableKey='';
   function refreshPaytable(){
     const key=state.bet+':'+state.coin+':'+preferences.coinsView;if(key===paytableKey)return;paytableKey=key;
-    E('paytable').innerHTML=Object.entries(cfg.paytable).map(([kind,values])=>`<tr><td><img src="${asset('symbols/'+art[kind]+'.png')}" alt="">${label[kind]}</td>${values.map(n=>`<td>${displayMoney(n*state.bet)}</td>`).join('')}</tr>`).join('');
-    if(cfg.scatter_paytable)E('paytable').innerHTML+=`<tr><td>SCATTER</td><td colspan="3">${[4,5,6].map(n=>n+(n===6?'+':'')+' = '+displayMoney(cfg.scatter_paytable[n]*state.bet)).join(' · ')}</td></tr>`;
+    E('paytable').innerHTML=Object.entries(cfg.paytable).map(([kind,values])=>`<tr><td><img src="${asset('symbols/'+art[kind]+'.png')}" alt="">${label[kind]}</td>${values.map(n=>`<td>${window.XDPlayDisplay?n+'×':displayMoney(n*state.bet)}</td>`).join('')}</tr>`).join('');
+    if(cfg.scatter_paytable)E('paytable').innerHTML+=`<tr><td>SCATTER</td><td colspan="3">${[4,5,6].map(n=>n+(n===6?'+':'')+' = '+(window.XDPlayDisplay?cfg.scatter_paytable[n]+'×':displayMoney(cfg.scatter_paytable[n]*state.bet))).join(' · ')}</td></tr>`;
   }
   let finishFeature=null;
   function refreshSettings(){
+    if(!displayReady())return;
     const base=Settings.money(state.level*state.coin*20);state.bet=base;refreshPaytable();
     E('betTitle').textContent='BET MULTIPLIER '+(state.ante?25:20)+'×';
-    E('betLevel').textContent=state.level;E('coinValue').textContent=credit(state.coin);
+    E('betLevel').textContent=state.level;E('coinValue').textContent=window.XDPlayDisplay?String(state.coin)+' unit':credit(state.coin);
     for(const id of ['totalBet','settingsTotal'])E(id).textContent=credit(totalBet());
     E('buyBaseBet').textContent=credit(base);E('buyPrice').textContent=credit(base*100);E('confirmBuyPrice').textContent=credit(base*100);
-    E('buyBundleInfo').textContent=cfg.bonus_start_spins+' FREE SPINS · 100× BASE BET · KREDIT VIRTUAL';E('antePrice').textContent=credit(Settings.total(state.level,state.coin,true));E('anteState').textContent=state.ante?'ON':'OFF';
-    E('anteFeature').setAttribute('aria-label','Bonus Booster '+(state.ante?'aktif':'nonaktif')+'. Biaya spin +25% menjadi '+credit(Settings.total(state.level,state.coin,true))+'. BUY SPIN tidak tersedia saat aktif.');E('anteFeature').setAttribute('aria-pressed',String(state.ante));E('anteFeature').classList.toggle('selected',state.ante);
-    E('buyFeature').disabled=locked()||state.ante;E('anteFeature').disabled=locked();E('betMenu').disabled=locked();
+    E('buyBundleInfo').textContent=cfg.bonus_start_spins+' FREE SPINS · 100× BASE BET · KREDIT VIRTUAL';E('antePrice').textContent=optionCredit(Settings.total(state.level,state.coin,true));E('anteState').textContent=state.ante?'ON':'OFF';
+    E('anteFeature').setAttribute('aria-label','Bonus Booster '+(state.ante?'aktif':'nonaktif')+'. Biaya spin +25% menjadi '+optionCredit(Settings.total(state.level,state.coin,true))+'. BUY SPIN tidak tersedia saat aktif.');E('anteFeature').setAttribute('aria-pressed',String(state.ante));E('anteFeature').classList.toggle('selected',state.ante);
+    E('buyFeature').disabled=locked()||state.ante;E('anteFeature').disabled=locked()||(!state.ante&&Boolean(window.XDPlayDisplay)&&optionCredit(Settings.total(state.level,state.coin,true))==='Tidak tersedia');E('betMenu').disabled=locked();
     E('confirmBuy').disabled=locked()||state.ante||state.credits<base*100;
     E('buyMessage').textContent=state.ante?'BUY SPIN tidak tersedia ketika Bonus Booster aktif.':state.credits<base*100?'Kredit tidak cukup untuk pembelian ini.':'';
     for(const id of ['levelMinus','levelPlus','coinMinus','coinPlus','totalMinus','totalPlus','settingsMinus','settingsPlus','buyMinus','buyPlus','betMax'])E(id).disabled=locked();
@@ -306,7 +315,7 @@ function startSkygate() {
     for(const [id,direction] of [['levelMinus',-1],['levelPlus',1]])E(id).addEventListener('click',()=>{const level=state.level+direction;if(level>=1&&level<=10&&Settings.total(level,state.coin,state.ante)<=300)setBet({level,coin:state.coin});});
     for(const [id,direction] of [['coinMinus',-1],['coinPlus',1]])E(id).addEventListener('click',()=>{const coin=Settings.coins[Settings.coins.indexOf(state.coin)+direction];if(coin&&Settings.total(state.level,coin,state.ante)<=300)setBet({level:state.level,coin});});
     E('betMax').addEventListener('click',()=>setBet(Settings.combinations(state.ante).sort((a,b)=>b.total-a.total)[0]));
-    E('anteFeature').addEventListener('click',()=>{if(locked())return;state.ante=!state.ante;const next=agency?Settings.combinations(state.ante).filter(x=>fitsAgent(x)).sort((a,b)=>Math.abs(a.base-state.bet)-Math.abs(b.base-state.bet))[0]:Settings.fromBase(state.bet,state.ante);setBet(next);});
+    E('anteFeature').addEventListener('click',()=>{if(locked()||E('anteFeature').disabled)return;state.ante=!state.ante;const next=agency?Settings.combinations(state.ante).filter(x=>fitsAgent(x)).sort((a,b)=>Math.abs(a.base-state.bet)-Math.abs(b.base-state.bet))[0]:Settings.fromBase(state.bet,state.ante);setBet(next);});
     E('buyFeature').addEventListener('click',()=>{if(!locked()&&!state.ante){refreshSettings();E('buyDialog').showModal();}});
     E('confirmBuy').addEventListener('click',()=>{if(locked()||state.ante||state.credits<state.bet*100)return;E('buyDialog').close();void runRound(false,true);});
     E('batterySetting').addEventListener('change',()=>{preferences.battery=E('batterySetting').checked;savePreferences();refresh();});
@@ -314,7 +323,19 @@ function startSkygate() {
     E('lockSetting').addEventListener('change',()=>{preferences.spinLocked=E('lockSetting').checked;savePreferences();refresh();});
     E('promoSetting').addEventListener('change',()=>{preferences.promotions=E('promoSetting').checked;savePreferences();refresh();});
     E('home').addEventListener('click',()=>void showHome());E('promoBadge').addEventListener('click',()=>{if(!locked())void showHome();});
-    E('history').addEventListener('click',()=>{E('menuDialog').close();E('historyRows').innerHTML=state.history.length?state.history.map(h=>`<article class="history-entry"><b>ROUND ${h.round} · ${h.buy?'BUY SPIN':h.ante?'BONUS BOOSTER':'BASE SPIN'}</b><small>${h.time}${h.bonus?' · FREE SPINS':''}</small><span>BET ${credit(h.cost)} · WIN ${credit(h.award)}</span></article>`).join(''):'Belum ada putaran.';E('historyDialog').showModal();});
+    E('history').addEventListener('click',()=>{
+      if(!displayReady())return;
+      E('menuDialog').close();const root=E('historyRows');root.replaceChildren();
+      if(!state.history.length)root.textContent='Belum ada putaran.';
+      for(const h of state.history){
+        const row=document.createElement('article');row.className='history-entry';
+        for(const [tag,text]of [['b',`ROUND ${h.round} · ${h.buy?'BUY SPIN':h.ante?'BONUS BOOSTER':'BASE SPIN'}`],['small',`${h.time}${h.bonus?' · FREE SPINS':''}`],['span',`BET ${credit(h.cost)} · WIN ${credit(h.award)}`]]){
+          const node=document.createElement(tag);node.textContent=text;row.append(node);
+        }
+        root.append(row);
+      }
+      E('historyDialog').showModal();
+    });
     for(const id of ['credits','betText']){const node=E(id);node.setAttribute('role','button');node.setAttribute('tabindex','0');node.setAttribute('aria-label','Ganti tampilan kredit atau koin');const toggle=()=>{preferences.coinsView=!preferences.coinsView;savePreferences();refresh();};node.addEventListener('click',toggle);node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
     let drag=null;
     E('spin').addEventListener('pointerdown',e=>{
@@ -384,7 +405,7 @@ function startSkygate() {
     E('seedNote').textContent=agency.state.policy.note;
     E('seedNote').closest('details').querySelector('p.muted').textContent='Riwayat dipulihkan dari server. Statistik di atas hanya sesi tampilan ini.';
     E('capText').textContent+= ' '+agency.state.policy.note;
-    syncAgencyHistory();const h=agency.state.history[0];if(h)state.last={round:h.round,bet:Number(h.bet),cost:Number(h.cost),payout:h.payout};
+    syncAgencyHistory();const h=agency.state.history[0];if(h)state.last={round:h.round,bet:Number(h.bet),cost:Number(h.cost),payout:h.payout,payout_minor:h.payout_minor};
     render(idleBoard());refresh();status('Wallet Playground terhubung · sandbox');
   }else resetGame(initialSeed);
   if(!window.SkygateBoot && preferences.intro && !window.SkygatePreview){let seen=false;try{seen=window.sessionStorage?.getItem('skygate-intro-seen');window.sessionStorage?.setItem('skygate-intro-seen','1');}catch{}if(!seen)void showHome();}

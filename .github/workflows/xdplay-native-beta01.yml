@@ -1,0 +1,52 @@
+name: XDPLAY native Beta01 display qualification
+on:
+  push:
+    branches: [feat/xdplay-v2-native-beta01-20261201]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-display:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assert clean source before installation and build
+        run: |
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'XDPLAY_SOURCE_TREE_DIRTY_BEFORE_BUILD=false' >> "$GITHUB_ENV"
+      - name: Check pinned engine and SDK source digests
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          for(const file of ['SOFTTECH_PROVIDER_SOURCE_LOCK.json','docs/xdplay-sdk-provenance.json']){
+            const lock=JSON.parse(readFileSync(file));
+            for(const [path,digest] of Object.entries(lock.sha256)){
+              if(createHash('sha256').update(readFileSync(path)).digest('hex')!==digest)throw Error('Source digest mismatch: '+path);
+            }
+          }
+          JS
+      - name: Install actual browser runtime
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Native session precision isolation and accounting regressions
+        run: node --test tests/xdplay-native-display.test.mjs tests/xdplay-display.test.mjs tests/agency-native.test.mjs tests/provider-isolation.test.mjs tests/native-durable-journal.test.mjs
+      - name: Prepare the original shipped native game assets
+        run: node scripts/prepare-play.mjs
+      - name: Exercise actual native desktop and mobile HUD
+        run: node tests/xdplay-display-browser.mjs
+      - name: Preserve synthetic browser screenshots and source proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xdplay-beta01-skygate-5000
+          path: qa-artifacts/xdplay-beta01/
+          if-no-files-found: error
+          retention-days: 30

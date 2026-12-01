@@ -11,11 +11,18 @@ import {DurableWrites} from './durable-writes.mjs';
 import math from './studio/math/engine.js';
 import studioMath from './studio/math/studio_math.js';
 import settings from './play/settings-model.js';
+import {createGameDisplay} from './play/xdplay-sdk/game-display.mjs';
 
 export class NativeError extends Error{constructor(status,message){super(message);this.status=status;}}
 const fail=(status,message)=>{throw new NativeError(status,message);};
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const COOKIE='skygate_agency';
+export function displayFields(session,clock=Date.now){
+ if(!session||typeof session!=='object'||Array.isArray(session))fail(409,'INVALID_XDPLAY_DISPLAY_SESSION');
+ if(!['currency_display','xdplay_player_id','player_fingerprint','v2_synthetic_only'].some(key=>Object.hasOwn(session,key)))return {};
+ try{return {xdplay_display_session:createGameDisplay(session,{gameId:'skygate-5000',clock}).snapshot};}
+ catch{fail(409,'INVALID_XDPLAY_DISPLAY_SESSION');}
+}
 const PROCESS_BOOT_ID=randomUUID(),PROCESS_STARTED=performance.now();
 function decimal(value){
  if(typeof value!=='string'||!/^\d{1,16}(?:\.\d{1,12})?$/.test(value))fail(422,'Nominal harus string decimal non-negatif');
@@ -78,6 +85,7 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
   let s;try{s=await client.redeem(token,'skygate-redeem-'+sha(token));}catch(e){if(e instanceof walletTransport.AgencyWalletError)fail(e.status<500?e.status:503,'Launch ditolak. Buka kembali dari website agen.');throw new NativeError(503,'Koneksi launch terputus; ulangi token yang sama');}
   try{validateRedeemed(s,env,identity);}catch{fail(409,'CORE_DEPLOYMENT_IDENTITY_MISMATCH');}
   if(s.game!=='skygate-5000'||!Number.isInteger(s.coin_scale)||s.coin_scale<0||s.coin_scale>12)fail(409,'Scope game atau presisi tidak sesuai');
+  displayFields(s,clock);
   const cookie=nativeCookie(token,env,identity);
   await write('INSERT INTO launches VALUES(?,?,?) ON CONFLICT(cookie_hash) DO UPDATE SET session_json=excluded.session_json',sha(cookie),JSON.stringify(s),clock());
   return {cookie,session:s};
@@ -87,7 +95,7 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
   if(!/^[a-f0-9]{64}$/.test(raw||''))fail(401,'Buka Skygate dari website agen');
   const row=query('SELECT * FROM launches WHERE cookie_hash=? AND created_at>?',sha(raw),clock()-86400000);
   if(!row)fail(401,'Sesi tidak tersedia. Buka kembali dari website agen');
-  const s=JSON.parse(row.session_json);try{validateRedeemed(s,env,identity);}catch{fail(409,'CORE_DEPLOYMENT_IDENTITY_MISMATCH');}return {s,actor:s.tenant_id+':'+s.player_id};
+  const s=JSON.parse(row.session_json);try{validateRedeemed(s,env,identity);}catch{fail(409,'CORE_DEPLOYMENT_IDENTITY_MISMATCH');}displayFields(s,clock);return {s,actor:s.tenant_id+':'+s.player_id};
  }
  async function advance(id){
   let r=query('SELECT * FROM rounds WHERE id=?',id);if(r.state==='failed')fail(r.error_status,'Reservasi ditolak; gunakan request baru setelah memeriksa saldo/sesi');
@@ -104,13 +112,13 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
   }
   return r;
  }
- function context(s){return {navigation:s.navigation||null,session_expires_at:s.expires_at||null,session_expired:!!s.expires_at&&Date.parse(s.expires_at)<=clock()};}
+ function context(s,displaySession=s){return {...displayFields(displaySession,clock),navigation:s.navigation||null,session_expires_at:s.expires_at||null,session_expired:!!s.expires_at&&Date.parse(s.expires_at)<=clock()};}
  async function snapshot(s,actor){
   const pending=query("SELECT id FROM rounds WHERE actor=? AND state IN ('intent','reserved')",actor);if(pending)await advance(pending.id);
   let b;try{b=await call('status',{tenant_id:s.tenant_id,session_id:s.session_id});}catch(e){if(e instanceof walletTransport.AgencyWalletError)fail(503,'Saldo pusat belum tersedia');throw e;}
   const cfg=await currentConfig();
-  const history=all("SELECT id,result_json,payout,stake FROM rounds WHERE actor=? AND state='settled' ORDER BY finished_at DESC LIMIT 30",actor).map(r=>({...JSON.parse(r.result_json),id:r.id,payout:credits(r.payout,s.coin_scale),cost:credits(r.stake,s.coin_scale)}));
-  return {...context({...s,...b}),wallet:'soft-tech',simulation:true,coin_scale:s.coin_scale,balance:credits(b.balance,s.coin_scale),reserved:credits(b.reserved,s.coin_scale),release_id:cfg.id,config_hash:cfg.hash,history,
+  const history=all("SELECT id,result_json,payout,stake FROM rounds WHERE actor=? AND state='settled' ORDER BY finished_at DESC LIMIT 30",actor).map(r=>({...JSON.parse(r.result_json),id:r.id,payout_minor:r.payout,cost_minor:r.stake,payout:credits(r.payout,s.coin_scale),cost:credits(r.stake,s.coin_scale)}));
+  return {...context({...s,...b},s),wallet:'soft-tech',simulation:true,coin_scale:s.coin_scale,balance_minor:String(b.balance),reserved_minor:String(b.reserved),balance:credits(b.balance,s.coin_scale),reserved:credits(b.reserved,s.coin_scale),release_id:cfg.id,config_hash:cfg.hash,history,
    policy:{rounding:'half_up',note:`Sandbox Soft Tech: payout dibulatkan half-up ke ${s.coin_scale} desimal setelah seluruh bonus. Saldo pusat tidak dapat direset dari game.`}};
  }
  async function spin(s,actor,p){
@@ -145,7 +153,7 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
    r=query('SELECT * FROM rounds WHERE id=?',rid);
   }
   r=await advance(r.id);const state=await snapshot(s,actor);
-  return {...JSON.parse(r.result_json),id:r.id,payout:credits(r.payout,s.coin_scale),cost:credits(r.stake,s.coin_scale),state};
+  return {...JSON.parse(r.result_json),id:r.id,payout_minor:r.payout,cost_minor:r.stake,payout:credits(r.payout,s.coin_scale),cost:credits(r.stake,s.coin_scale),state};
  }
  let recovering=false;
  async function recover(){if(identity.environment==='production'||recovering)return;recovering=true;try{await Promise.allSettled(all("SELECT id,actor FROM rounds WHERE state IN ('intent','reserved') LIMIT 20").map(row=>serial('player:'+row.actor,()=>advance(row.id))));}finally{recovering=false;}}

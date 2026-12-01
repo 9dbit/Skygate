@@ -11,3 +11,6 @@ studio/SKYGATE_Studio_Standalone_v0.3.html
 
 .local-data/
 play/studio_math.js
+
+# Isolated synthetic browser evidence.
+qa-artifacts/
