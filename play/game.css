@@ -208,7 +208,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #8ecbff;outline-offse
 .splash-title h1{margin:8px 0 0;font:700 clamp(27px,7vw,40px)/1.05 Georgia,serif;letter-spacing:.09em;text-shadow:0 2px 12px #000}
 .splash-title strong{display:block;color:#6aafff;font-size:.65em;letter-spacing:.2em;margin-top:5px}
 .splash-footer{width:min(100%,320px);display:flex;flex-direction:column;align-items:center;margin-top:auto}
-.splash-logo{width:190px;height:auto;max-height:145px;object-fit:contain;animation:soft-tech-breathe 4s ease-in-out infinite;filter:drop-shadow(0 0 14px #338aff33)}
+.splash-logo{width:min(64vw,250px);height:auto;max-height:145px;object-fit:contain;animation:none;filter:none}
 #bootStatus{margin:4px 0 14px;min-height:20px;font:400 12px/1.5 system-ui;color:#c1ceda}
 .boot-progress{height:2px;width:120px;overflow:hidden;background:#bda26433;margin:0 0 18px;border-radius:2px}
 .boot-progress span{display:block;width:45%;height:100%;background:#e6c479;animation:splash-loading 1.8s ease-in-out infinite}
