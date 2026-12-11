@@ -59,8 +59,17 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
  CREATE UNIQUE INDEX IF NOT EXISTS one_pending ON rounds(actor) WHERE state IN ('intent','reserved');`);
  const query=(sql,...args)=>db.prepare(sql).get(...args),all=(sql,...args)=>db.prepare(sql).all(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
  const studio=createStudioSync({env,client,releases,baseline});
- let queue=Promise.resolve();
- const serial=fn=>{const task=queue.then(fn);queue=task.catch(()=>{});return task;};
+ const pendingByKey = new Map();
+ async function serial(key, operation) {
+  const previous = pendingByKey.get(key) || Promise.resolve();
+  const task = previous.catch(() => {}).then(operation);
+  pendingByKey.set(key, task);
+  try {
+   return await task;
+  } finally {
+   if (pendingByKey.get(key) === task) pendingByKey.delete(key);
+  }
+ }
  async function call(action,p){try{return await client[action](p);}catch(e){if(e instanceof walletTransport.AgencyWalletError)throw e;throw new NativeError(503,'Koneksi wallet terputus. Ulangi request yang sama; hasil tersimpan.');}}
  async function currentConfig(){
   const release=await releases.live();
@@ -70,6 +79,9 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
  async function redeem(token){
   requirePlay();
   if(typeof token!=='string'||!/^[A-Za-z0-9_-]{30,120}$/.test(token))fail(422,'Token tidak valid');
+  return serial('launch:'+sha(token),()=>redeemOnce(token));
+ }
+ async function redeemOnce(token){
   let s;try{s=await client.redeem(token,'skygate-redeem-'+sha(token));}catch(e){if(e instanceof walletTransport.AgencyWalletError)fail(e.status<500?e.status:503,'Launch ditolak. Buka kembali dari website agen.');throw new NativeError(503,'Koneksi launch terputus; ulangi token yang sama');}
   try{validateRedeemed(s,env,identity);}catch{fail(409,'CORE_DEPLOYMENT_IDENTITY_MISMATCH');}
   if(s.game!=='skygate-5000'||!Number.isInteger(s.coin_scale)||s.coin_scale<0||s.coin_scale>12)fail(409,'Scope game atau presisi tidak sesuai');
@@ -142,8 +154,16 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
   r=await advance(r.id);const state=await snapshot(s,actor);
   return {...JSON.parse(r.result_json),id:r.id,payout:credits(r.payout,s.coin_scale),cost:credits(r.stake,s.coin_scale),state};
  }
- async function recover(){if(identity.environment==='production')return;for(const row of all("SELECT id FROM rounds WHERE state IN ('intent','reserved') LIMIT 20")){try{await advance(row.id);}catch{}}}
- const timer=setInterval(()=>{void serial(recover);},30000);timer.unref();
+ async function recover(){
+  if(identity.environment==='production')return;
+  const rows=all("SELECT id,actor FROM rounds WHERE state IN ('intent','reserved') LIMIT 20");
+  await Promise.allSettled(rows.map(row=>serial('player:'+row.actor,()=>advance(row.id))));
+ }
+ function withPlayer(raw, operation) {
+  const {s,actor}=session(raw);
+  return serial('player:'+actor,()=>operation(s,actor));
+ }
+ const timer=setInterval(()=>{void recover().catch(()=>{});},30000);timer.unref();
  async function handle(req,res,path){
   if(!path.startsWith('/api/agency/'))return false;
   const send=(status,value,headers={})=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(JSON.stringify(value));};
@@ -158,15 +178,14 @@ export function createNative({env=process.env,releases,wallet=null,clock=()=>Dat
     let size=0,parts=[];for await(const part of req){size+=part.length;if(size>4096)fail(413,'Payload too large');parts.push(part);}try{data=JSON.parse(Buffer.concat(parts));}catch{fail(400,'Invalid JSON');}
    }
    if(req.method==='POST'&&path==='/api/agency/launch'){
-    const result=await serial(()=>redeem(data?.token));const secure=req.headers['x-forwarded-proto']==='https'||req.socket.encrypted;
+    const result=await redeem(data?.token);const secure=req.headers['x-forwarded-proto']==='https'||req.socket.encrypted;
     send(200,{ok:true,mode:identity.environment,...context(result.session)},{'Set-Cookie':`${COOKIE}=${result.cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure?'; Secure':''}`});return true;
    }
    const raw=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
-   const result=await serial(async()=>{const {s,actor}=session(raw);if(req.method==='GET'&&path==='/api/agency/context')return context(s);if(req.method==='GET'&&path==='/api/agency/state')return snapshot(s,actor);if(req.method==='POST'&&path==='/api/agency/spin')return spin(s,actor,data);fail(404,'Endpoint tidak tersedia');});send(200,result);
+   const result=await withPlayer(raw,(s,actor)=>{if(req.method==='GET'&&path==='/api/agency/context')return context(s);if(req.method==='GET'&&path==='/api/agency/state')return snapshot(s,actor);if(req.method==='POST'&&path==='/api/agency/spin')return spin(s,actor,data);fail(404,'Endpoint tidak tersedia');});send(200,result);
   }catch(e){send(e instanceof NativeError?e.status:500,{error:e instanceof NativeError?e.message:'Native wallet error; retry the same request'});}
   return true;
  }
  return {enabled:true,handle,health:()=>{query('SELECT 1');return {process_boot_id:PROCESS_BOOT_ID,uptime_seconds:Math.floor((performance.now()-PROCESS_STARTED)/1000),provider:'soft-tech',wallet:'soft-tech',mode:identity.environment,environment:identity.environment,deployment_identity:{...identity,identity_bound:true,physical_isolation_verified:false,play_enabled:identity.environment!=='production'},database:'connected',source_commit:env.RAILWAY_GIT_COMMIT_SHA||'',studio:studio.status()};},close:()=>{clearInterval(timer);studio.close();db.close();},
-  // Local test harness can exercise the same serialized domain operations.
-  test:{redeem:token=>serial(()=>redeem(token)),state:raw=>serial(()=>{const {s,actor}=session(raw);return snapshot(s,actor);}),spin:(raw,p)=>serial(()=>{const {s,actor}=session(raw);return spin(s,actor,p);}),recover:()=>serial(recover)}};
+  test:{redeem,state:raw=>withPlayer(raw,snapshot),spin:(raw,p)=>withPlayer(raw,(s,actor)=>spin(s,actor,p)),recover}};
 }

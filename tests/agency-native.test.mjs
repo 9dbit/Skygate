@@ -6,6 +6,45 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createNative,amountUnits,payoutUnits} from '../agency-runtime.mjs';
 import transport from '../agency-wallet.cjs';
+test('different players reach the wallet together and duplicate spins replay once', async () => {
+ const dir = mkdtempSync(join(tmpdir(), 'sky-parallel-'));
+ const reservations = [];
+ const settlements = [];
+ const rendezvous = Promise.withResolvers();
+ let timer;
+ const wallet = {
+  redeem: async token => ({game:'skygate-5000',tenant_id:'demo',player_id:token[0],session_id:token[0],coin_scale:0}),
+  status: async () => ({balance:'1000',reserved:'0'}),
+  reserve: async ({round_ref}) => {
+   reservations.push(round_ref);
+   if (reservations.length === 1) {
+    timer = setTimeout(() => rendezvous.reject(new Error('Second player blocked at wallet')), 5000);
+   }
+   if (reservations.length === 2) rendezvous.resolve();
+   await rendezvous.promise;
+   return {id:round_ref};
+  },
+  settle: async ({round_id}) => { settlements.push(round_id); return {ok:true}; }
+ };
+ const app = createNative({env:{AGENCY_WALLET_MODE:'sandbox',AGENCY_WALLET_SECRET:'q'.repeat(40),
+  SKYGATE_AGENCY_DB_PATH:join(dir,'native.sqlite')}, wallet, releases:{live:async()=>null},
+  outcomeFactory:async()=>({winX:0,bonus:{triggered:false}})});
+ try {
+  const [a,b] = await Promise.all(['a','b'].map(c=>app.test.redeem(c.repeat(40))));
+  const spin = {request_id:randomUUID(),bet:'2',ante:false,buy_bonus:false,release_id:'bundled'};
+  const [first,replay,other] = await Promise.all([app.test.spin(a.cookie,spin),app.test.spin(a.cookie,spin),
+   app.test.spin(b.cookie,{...spin,request_id:randomUUID()})]);
+  assert.equal(first.id,replay.id);
+  assert.notEqual(first.id,other.id);
+  assert.equal(new Set(reservations).size,2);
+  assert.equal(reservations.length,2);
+  assert.deepEqual([...reservations].sort(),[...settlements].sort());
+ } finally {
+  clearTimeout(timer);
+  app.close();
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
 test('integer precision and one half-up rounding after the complete bonus',()=>{
  assert.equal(payoutUnits('2',.25,0),1n);assert.equal(payoutUnits('2',.2499999999,0),0n);
  assert.equal(payoutUnits('0.2',.125,2),3n);assert.equal(amountUnits('9007199254740993',0),9007199254740993n);
