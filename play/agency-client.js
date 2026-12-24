@@ -1,8 +1,8 @@
 'use strict';
-const skygateSessionKey='xdplay:skygate-5000:session-id',skygateParams=new URLSearchParams(location.hash.slice(1)),skygateLaunch=skygateParams.get('softtech_launch');
+const skygateSessionKey='xdplay:skygate-5000:session-id',skygateParams=new URLSearchParams(location.hash.slice(1)),skygateLaunch=skygateParams.get('xdplay_launch')||skygateParams.get('softtech_launch');
 let skygateSessionId=sessionStorage.getItem(skygateSessionKey)||'';
 sessionStorage.removeItem('skygate-agency-launch');
-if(skygateLaunch){skygateSessionId='';sessionStorage.removeItem(skygateSessionKey);skygateParams.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(skygateParams.size?'#'+skygateParams:''));sessionStorage.removeItem('skygate-agency-pending');}
+if(skygateLaunch){skygateSessionId='';sessionStorage.removeItem(skygateSessionKey);skygateParams.delete('xdplay_launch');skygateParams.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(skygateParams.size?'#'+skygateParams:''));sessionStorage.removeItem('skygate-agency-pending');}
 window.SkygateAgencyReady=(async()=>{
  const mode=await fetch('/api/agency/mode',{cache:'no-store',signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)throw Error('Game mode unavailable');return r.json();});
  if(!mode.agency){if(skygateLaunch||skygateSessionId)throw Error('OPERATOR_MODE_REQUIRED');return null;}
